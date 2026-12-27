@@ -1,0 +1,40 @@
+# Proprietary binaries
+*.exe
+*.dll
+*.msi
+*.so
+*.ico
+
+# SketchUp project files
+*.skp
+*.skb
+
+# Proton and Wine installations
+pfx/
+compatdata/
+backup/
+backups/
+
+# Archives
+*.zip
+*.tar
+*.tar.gz
+*.tar.zst
+*.7z
+
+# Credentials and private data
+.env
+.env.*
+.ssh/
+*.key
+*.pem
+*.lic
+
+# Logs and temporary files
+*.log
+*.tmp
+__pycache__/
+
+# Local script backups
+*.bak
+*.partial

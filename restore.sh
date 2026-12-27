@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+
+# dv0-sketchup-linux
+# Author: dv0
+# Version: v0.0.1
+# Isolated restore utility
+
+set -euo pipefail
+umask 077
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    echo "Usage: $0 <backup.tar.gz> [restore-directory]"
+    exit 1
+fi
+
+ARCHIVE="$(realpath -- "$1")"
+DEST="${2:-$HOME/dv0-sketchup-restored}"
+DEST="$(realpath -m -- "$DEST")"
+
+APP_ID="${APP_ID:-3407819991}"
+PROTON_VERSION="GE-Proton9-27"
+
+echo "======================================"
+echo " dv0-sketchup-linux Restore Utility"
+echo " Version: v0.0.1"
+echo " Mode: Isolated Restore"
+echo "======================================"
+
+if [[ ! -f "$ARCHIVE" ]]; then
+    echo "ERROR: Backup archive not found."
+    exit 1
+fi
+
+if [[ ! -f "$ARCHIVE.sha256" ]]; then
+    echo "ERROR: SHA256 checksum file not found."
+    exit 1
+fi
+
+if [[ -e "$DEST" || -L "$DEST" ]]; then
+    echo "ERROR: Destination already exists."
+    echo "$DEST"
+    echo "Choose a new restore directory."
+    exit 1
+fi
+
+if pgrep -fi 'SketchUp.exe|sketchup_webhelper|wineserver|wine64|steamwebhelper|/steam/steam' >/dev/null; then
+    echo "ERROR: Close SketchUp, Wine, and Steam first."
+    exit 1
+fi
+
+echo
+echo "Verifying backup checksum..."
+
+(
+    cd "$(dirname "$ARCHIVE")"
+    sha256sum -c "$(basename "$ARCHIVE").sha256"
+)
+
+echo
+echo "Restore destination:"
+echo "$DEST"
+
+echo
+echo "Available storage:"
+df -h "$(dirname "$DEST")"
+
+echo
+echo "Only restore archives you created and trust."
+echo "The existing SketchUp installation will not be overwritten."
+
+read -r -p "Continue? [y/N] " CONFIRM
+
+if [[ "$CONFIRM" != "y" && "$CONFIRM" != "Y" ]]; then
+    echo "Restore cancelled."
+    exit 0
+fi
+
+mkdir -- "$DEST"
+
+echo
+echo "Extracting backup..."
+
+tar -xzf "$ARCHIVE" \
+    --no-same-owner \
+    -C "$DEST"
+
+STEAM_ROOT="$DEST/.steam/debian-installation"
+COMPAT="$STEAM_ROOT/steamapps/compatdata/$APP_ID"
+PREFIX="$COMPAT/pfx"
+PROTON="$STEAM_ROOT/compatibilitytools.d/$PROTON_VERSION/proton"
+SKETCHUP="$PREFIX/drive_c/Program Files/SketchUp/SketchUp 2023"
+
+echo
+echo "Verifying restored components..."
+
+for ITEM in \
+    "$PROTON" \
+    "$SKETCHUP/SketchUp.exe" \
+    "$SKETCHUP/ucrtbase.dll" \
+    "$PREFIX/user.reg" \
+    "$PREFIX/system.reg"
+do
+    if [[ ! -f "$ITEM" ]]; then
+        echo "ERROR: Missing restored component:"
+        echo "$ITEM"
+        exit 1
+    fi
+done
+
+echo
+echo "Relocating Proton symbolic links..."
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
+python3 "$SCRIPT_DIR/scripts/relocate-prefix.py" \
+    "$PREFIX" \
+    "$(dirname "$PROTON")"
+
+echo
+echo "Creating isolated launcher..."
+
+cat > "$DEST/sketchup2023" <<'LAUNCHER'
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+
+export STEAM_COMPAT_CLIENT_INSTALL_PATH="${STEAM_ROOT:-$HOME/.steam/debian-installation}"
+export STEAM_COMPAT_DATA_PATH="$ROOT/.steam/debian-installation/steamapps/compatdata/${APP_ID:-3407819991}"
+export PROTON_USE_WINED3D=1
+export WINEDLLOVERRIDES="mfh264enc=;ucrtbase=n,b"
+
+PROTON="$ROOT/.steam/debian-installation/compatibilitytools.d/GE-Proton9-27/proton"
+
+SKETCHUP="$STEAM_COMPAT_DATA_PATH/pfx/drive_c/Program Files/SketchUp/SketchUp 2023"
+
+cd "$SKETCHUP"
+
+if [[ $# -gt 0 ]]; then
+    FILE="$(realpath -- "$1")"
+    WINFILE="Z:${FILE//\//\\}"
+
+    exec "$PROTON" run "$SKETCHUP/SketchUp.exe" "$WINFILE"
+else
+    exec "$PROTON" run "$SKETCHUP/SketchUp.exe"
+fi
+LAUNCHER
+
+chmod +x "$DEST/sketchup2023"
+
+echo
+echo "Restore extraction completed."
+echo
+echo "Restored installation size:"
+du -sh "$DEST"
+
+echo
+echo "Test launcher:"
+echo "$DEST/sketchup2023"
+
+echo
+echo "Desktop integration has not been activated."
+echo "Runtime compatibility has not yet been verified."
