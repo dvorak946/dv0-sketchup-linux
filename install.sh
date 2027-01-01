@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# dv0-sketchup-linux v0.0.2 (experimental)
+# dv0-sketchup-linux v0.0.3 (experimental)
 set -euo pipefail
 umask 077
 VERSION=GE-Proton9-27
@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 die() { echo "ERROR: $*" >&2; exit 1; }
 usage() {
     cat <<'HELP'
-dv0-sketchup-linux v0.0.2 (experimental)
+dv0-sketchup-linux v0.0.3 (experimental)
 
 Usage:
   bash install.sh --prepare
@@ -18,6 +18,9 @@ Options:
   --skip-apt       Skip system package installation (already prepared).
   --steam-root DIR Use an existing native Steam installation.
   --vcredist FILE  Use a trusted local x64 VC++ installer for import.
+  --desktop        Install desktop entry, SKP association and SKP/SKB thumbnails.
+  --plugins        Import plugins from a trusted bundle (opt-in).
+  --plugin-user USER  Select Wine user for plugin import.
   --help           Show help.
 
 Import bundle layout:
@@ -36,6 +39,9 @@ DEST=
 STEAM_ROOT="${STEAM_ROOT:-}"
 VCREDIST=
 SKIP_APT=0
+DESKTOP=0
+PLUGINS=0
+PLUGIN_ARGS=()
 [[ $# -gt 0 ]] || { usage; exit 0; }
 case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -49,6 +55,11 @@ esac
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --skip-apt) SKIP_APT=1; shift ;;
+        --desktop) DESKTOP=1; shift ;;
+        --plugins) PLUGINS=1; shift ;;
+        --plugin-user)
+            [[ $# -ge 2 ]] || die "Missing plugin user"
+            PLUGINS=1; PLUGIN_ARGS=(--user "$2"); shift 2 ;;
         --dest|--steam-root|--vcredist)
             [[ $# -ge 2 && -n "$2" ]] || die "Missing value for $1"
             case "$1" in
@@ -62,6 +73,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ $EUID -ne 0 ]] || die "Run as a regular desktop user."
 [[ "$(uname -m)" == x86_64 ]] || die "Only x86_64 is supported."
+[[ $PLUGINS -eq 0 || "$MODE" == import ]] || die "--plugins requires --import."
+[[ $DESKTOP -eq 0 || "$MODE" != prepare ]] || die "--desktop requires --import or --restore."
 [[ -z "$VCREDIST" || "$MODE" == import ]] || die "--vcredist requires --import."
 [[ -z "$DEST" || "$MODE" != prepare ]] || die "--dest requires --restore or --import."
 if [[ "$MODE" != prepare ]]; then
@@ -99,7 +112,7 @@ if (( ! SKIP_APT )); then
     sudo dpkg --add-architecture i386
     sudo apt-get update
     sudo apt-get install steam-installer git python3 curl wget ca-certificates file binutils \
-        mesa-utils desktop-file-utils shared-mime-info python3-pil icoutils \
+        mesa-utils desktop-file-utils shared-mime-info python3-pil icoutils xdg-utils libglib2.0-bin \
         libgl1:i386 libgl1-mesa-dri:i386 libvulkan1:i386
 fi
 if [[ -z "$STEAM_ROOT" ]]; then
@@ -123,7 +136,9 @@ if [[ "$MODE" == restore ]]; then
     bash "$SCRIPT_DIR/restore.sh" "$SOURCE" "$DEST"
     if [[ -x "$DEST/sketchup2023" ]]; then
         printf '\nLaunch: %q\n' "$DEST/sketchup2023"
-        printf 'Optional desktop shortcut: bash %q %q\n' "$SCRIPT_DIR/desktop.sh" "$DEST/sketchup2023"
+        EXE="$DEST/.steam/debian-installation/steamapps/compatdata/${APP_ID:-3407819991}/pfx/drive_c/Program Files/SketchUp/SketchUp 2023/SketchUp.exe"
+        if (( DESKTOP )); then bash "$SCRIPT_DIR/desktop.sh" "$DEST/sketchup2023" --exe "$EXE"
+        else printf 'Optional desktop integration: bash %q %q --exe %q\n' "$SCRIPT_DIR/desktop.sh" "$DEST/sketchup2023" "$EXE"; fi
     fi
     exit 0
 fi
@@ -132,6 +147,8 @@ PROTON="$TOOLS_DIR/$VERSION/proton"
 if [[ ! -x "$PROTON" ]]; then
     [[ ! -e "$TOOLS_DIR/$VERSION" && ! -L "$TOOLS_DIR/$VERSION" ]] || die "Incomplete Proton installation; inspect it manually."
     mkdir -p "$TOOLS_DIR"
+    PROTON_FREE="$(df -PB1 -- "$TOOLS_DIR" | awk 'NR==2 {print $4}')"
+    [[ "$PROTON_FREE" =~ ^[0-9]+$ ]] && (( PROTON_FREE > 3221225472 )) || die "Need at least 3 GiB free for GE-Proton archive and extraction."
     TMP="$(mktemp -d "$TOOLS_DIR/.dv0-download.XXXXXX")"
     trap 'rm -rf -- "$TMP"' EXIT
     echo "Downloading pinned $VERSION from its upstream GitHub release..."
@@ -139,13 +156,13 @@ if [[ ! -x "$PROTON" ]]; then
     curl --fail --location --retry 2 --proto '=https' -o "$TMP/$VERSION.tar.gz" "$BASE/$VERSION.tar.gz"
     curl --fail --location --retry 2 --proto '=https' -o "$TMP/$VERSION.sha512sum" "$BASE/$VERSION.sha512sum"
     (
-        cd "$TMP"
+        cd "$TMP" || exit 1
         # Check only this archive; reject unexpected filenames in the manifest.
-        read -r digest filename < "$VERSION.sha512sum"
+        read -r digest filename < "$VERSION.sha512sum" || { [[ -n "${digest:-}" && -n "${filename:-}" ]] || exit 1; }
         [[ "$digest" =~ ^[[:xdigit:]]{128}$ ]] || exit 1
         [[ "${filename#\*}" == "$VERSION.tar.gz" ]] || exit 1
-        printf '%s  %s\n' "$digest" "$VERSION.tar.gz" | sha512sum -c -
-        tar -xzf "$VERSION.tar.gz" --no-same-owner
+        printf '%s  %s\n' "$digest" "$VERSION.tar.gz" | sha512sum -c - || exit 1
+        tar -xzf "$VERSION.tar.gz" --no-same-owner || exit 1
         [[ -x "$VERSION/proton" ]] || exit 1
     ) || die "GE-Proton checksum or extraction failed."
     mv -T --no-clobber "$TMP/$VERSION" "$TOOLS_DIR/$VERSION"
@@ -166,6 +183,12 @@ if LC_ALL=C strings -el "$SOURCE/SketchUp 2023/ucrtbase.dll" | grep -Ei 'Wine CR
     die "Wine builtin UCRT detected; provide your known working native DLL."
 fi
 
+python3 "$SCRIPT_DIR/scripts/bundle.py" verify "$SOURCE"
+# Space check: actual bundle bytes plus 1.5 GiB for initialized prefix/runtime/temp files.
+NEEDED="$(du -sb -- "$SOURCE" | cut -f1)"
+AVAILABLE="$(df -PB1 -- "$(dirname -- "$DEST")" | awk 'NR==2 {print $4}')"
+[[ "$AVAILABLE" =~ ^[0-9]+$ && "$NEEDED" =~ ^[0-9]+$ ]] || die "Cannot determine available disk space."
+(( AVAILABLE > NEEDED + 1610612736 )) || die "Insufficient disk space for import (bundle plus 1.5 GiB)."
 # Never reuse an existing prefix or modify the original application.
 mkdir -- "$DEST"
 mkdir -- "$DEST/compatdata" "$DEST/installers" "$DEST/logs"
@@ -193,10 +216,22 @@ cp -r --no-preserve=mode,ownership -- "$SOURCE/SketchUp 2023/." "$SKETCHUP/"
 for name in Materials Components Styles; do
     cp -r --no-preserve=mode,ownership -- "$SOURCE/Assets/$name" "$ASSETS/"
 done
+if (( PLUGINS )); then
+    python3 "$SCRIPT_DIR/scripts/bundle.py" import-plugins "$SOURCE" "$PFX" "${PLUGIN_ARGS[@]}"
+fi
+if [[ -d "$SOURCE/RBZ" ]]; then
+    cp -r --no-preserve=mode,ownership -- "$SOURCE/RBZ" "$DEST/RBZ"
+    echo "RBZ collection copied; install trusted files using Extension Manager."
+fi
 # The launcher retains the detected native Steam path, without hardcoding a username.
 printf '%s\n' "$STEAM_ROOT" > "$DEST/steam-root.txt"
 cp -- "$SCRIPT_DIR/scripts/import-launcher.sh" "$DEST/sketchup2023"
 chmod u+x "$DEST/sketchup2023"
+printf 'dv0-sketchup-linux-v0.0.3\n' > "$DEST/.dv0-installation"
 echo "Import complete. This route is experimental; sign in/activate normally if prompted."
 printf 'Launch: %q\n' "$DEST/sketchup2023"
-printf 'Optional desktop shortcut: bash %q %q\n' "$SCRIPT_DIR/desktop.sh" "$DEST/sketchup2023"
+if (( DESKTOP )); then
+    bash "$SCRIPT_DIR/desktop.sh" "$DEST/sketchup2023" --exe "$SKETCHUP/SketchUp.exe"
+else
+    printf 'Optional desktop integration: bash %q %q --exe %q\n' "$SCRIPT_DIR/desktop.sh" "$DEST/sketchup2023" "$SKETCHUP/SketchUp.exe"
+fi

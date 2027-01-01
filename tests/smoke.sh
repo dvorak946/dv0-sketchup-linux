@@ -6,6 +6,9 @@ T="$(mktemp -d)"
 trap 'rm -rf -- "$T"' EXIT
 export HOME="$T/home"
 export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_CURRENT_DESKTOP=X-Cinnamon
+mkdir -p "$XDG_CONFIG_HOME"
 mkdir -p "$HOME" "$T/bin"
 export PATH="$T/bin:$PATH"
 for f in "$ROOT"/*.sh "$ROOT"/scripts/*.sh; do bash -n "$f"; done
@@ -29,7 +32,7 @@ set -e
 p="$STEAM_COMPAT_DATA_PATH/pfx"
 case "$2" in
     wineboot.exe)
-        mkdir -p "$p/drive_c/windows/system32"
+        mkdir -p "$p/drive_c/windows/system32" "$p/drive_c/users/steamuser"
         touch "$p/system.reg" "$p/user.reg"
         ;;
     *vc_redist.x64.exe)
@@ -50,15 +53,38 @@ ASSETS="$OLD/drive_c/ProgramData/SketchUp/SketchUp 2023/SketchUp"
 mkdir -p "$SRC" "$ASSETS"/{Materials,Components,Styles}
 touch "$SRC/SketchUp.exe" "$SRC/ucrtbase.dll" "$ASSETS/Materials/test.skm"
 touch "$OLD/system.reg" "$OLD/user.reg"
+PLUGIN="$OLD/drive_c/users/steamuser/AppData/Roaming/SketchUp/SketchUp 2023/SketchUp/Plugins"
+mkdir -p "$PLUGIN/example" "$T/rbz"
+echo "# fake plugin" > "$PLUGIN/example.rb"
+echo "settings" > "$PLUGIN/example/settings.json"
+echo "private" > "$PLUGIN/example/activation.lic"
+ln -s "$HOME/launch-args" "$PLUGIN/external.rb"
+touch "$T/rbz/my-plugin.rbz"
 touch "$T/vc_redist.x64.exe"
-bash "$ROOT/export-bundle.sh" "$T/private bundle"
+bash "$ROOT/export-bundle.sh" "$T/private bundle" --plugins --rbz "$T/rbz"
+test -f "$T/private bundle/Plugins/example/settings.json"
+test ! -e "$T/private bundle/Plugins/example/activation.lic"
+test ! -L "$T/private bundle/Plugins/external.rb"
+test -f "$T/private bundle/RBZ/my-plugin.rbz"
 test -f "$T/private bundle/Assets/Materials/test.skm"
 bash "$ROOT/install.sh" --prepare --skip-apt
-bash "$ROOT/install.sh" --import "$T/private bundle" --skip-apt --vcredist "$T/vc_redist.x64.exe" --dest "$T/imported path"
+bash "$ROOT/install.sh" --import "$T/private bundle" --skip-apt --vcredist "$T/vc_redist.x64.exe" --plugins --dest "$T/imported path"
 test -f "$T/imported path/compatdata/pfx/drive_c/ProgramData/SketchUp/SketchUp 2023/SketchUp/Materials/test.skm"
+test -f "$T/imported path/compatdata/pfx/drive_c/users/steamuser/AppData/Roaming/SketchUp/SketchUp 2023/SketchUp/Plugins/example.rb"
+test -f "$T/imported path/RBZ/my-plugin.rbz"
+if bash "$ROOT/plugins.sh" import "$T/private bundle" "$T/imported path/compatdata/pfx"; then
+    echo "plugin overwrite test failed"; exit 1
+fi
+echo "changed" >> "$T/private bundle/Plugins/example.rb"
+if python3 "$ROOT/scripts/bundle.py" verify "$T/private bundle"; then echo "tampering test failed"; exit 1; fi
+bash "$ROOT/backup.sh" "$T/new-backups" --installation "$T/imported path"
+NEW_ARCHIVE="$(find "$T/new-backups" -name '*.tar.gz' -print -quit)"
+test -f "$NEW_ARCHIVE.sha256"
+printf 'y\n' | bash "$ROOT/install.sh" --restore "$NEW_ARCHIVE" --skip-apt --dest "$T/new restored"
+test -f "$T/new restored/.steam/debian-installation/steamapps/compatdata/3407819991/pfx/drive_c/users/steamuser/AppData/Roaming/SketchUp/SketchUp 2023/SketchUp/Plugins/example.rb"
 (
     cd "$T"
-    touch "sample file.skp"
+    python3 -c 'from pathlib import Path; Path("sample file.skp").write_bytes(b"\xff\xfe\xff\x0e"+"SketchUp Model".encode("utf-16-le")+b"\0"*100)'
     "$T/imported path/sketchup2023" "sample file.skp"
 )
 grep -Fx "Z:${T//\//\\}\\sample file.skp" "$HOME/launch-args"
@@ -80,6 +106,30 @@ test -f "$T/restored path/.steam/debian-installation/steamapps/compatdata/340781
 grep -Fx "Z:${T//\//\\}\\sample file.skp" "$HOME/launch-args"
 if command -v desktop-file-validate >/dev/null && command -v update-desktop-database >/dev/null; then
     bash "$ROOT/desktop.sh" "$T/imported path/sketchup2023"
-    test -f "$XDG_DATA_HOME/applications/dv0-sketchup2023.desktop"
+    test -f "$XDG_DATA_HOME/applications/dv0-sketchup-linux.desktop"
+    test "$(xdg-mime query default application/x-sketchup)" = "dv0-sketchup-linux.desktop"
+    test "$(xdg-mime query filetype "$T/sample file.skp")" = application/x-sketchup
+    cp "$T/sample file.skp" "$T/sample.SKB"
+    test "$(xdg-mime query filetype "$T/sample.SKB")" = application/x-sketchup-backup
+    test -f "$XDG_DATA_HOME/thumbnailers/dv0-sketchup-linux.thumbnailer"
+    bash "$ROOT/desktop.sh" "$T/imported path/sketchup2023"
+    bash "$ROOT/uninstall.sh"
+    test ! -f "$XDG_DATA_HOME/applications/dv0-sketchup-linux.desktop"
+    test ! -f "$XDG_DATA_HOME/thumbnailers/dv0-sketchup-linux.thumbnailer"
+    test -f "$T/imported path/sketchup2023"
+    test -f "$T/sample file.skp"
 fi
-echo "PASS: offline mock export, prepare, import, launch, overwrite protection, restore and relocation."
+cat > "$T/bin/gio" <<'STUB'
+#!/usr/bin/env bash
+[[ "$1" == trash && "$2" == -- ]] || exit 1
+mv -- "$3" "$3.mock-trash"
+STUB
+chmod +x "$T/bin/gio"
+printf 'no\n' | bash "$ROOT/uninstall.sh" --trash-installation "$T/new restored"
+test -d "$T/new restored"
+printf 'TRASH\n' | bash "$ROOT/uninstall.sh" --trash-installation "$T/new restored"
+test ! -e "$T/new restored"
+test -d "$T/new restored.mock-trash"
+test -f "$T/sample file.skp"
+test -f "$OLD/system.reg"
+echo "PASS: offline mock export, import, plugin migration, checksum, backup, restore, relocation, MIME registration and uninstall."

@@ -32,17 +32,21 @@ for link in prefix.rglob("*"):
 
     target = link.readlink()
 
-    if not target.is_absolute():
-        continue
+    # Resolve relative links lexically, without following links outside the prefix.
+    effective = target if target.is_absolute() else Path(os.path.normpath(link.parent / target))
 
     marker = "/compatibilitytools.d/GE-Proton9-27/"
 
-    if marker not in str(target):
-        if "/compatibilitytools.d/GE-Proton11-" in str(target):
+    if marker not in str(effective):
+        if "/compatibilitytools.d/GE-Proton11-" in str(effective):
             legacy += 1
         continue
 
-    relative_target = str(target).split(marker, 1)[1]
+    relative_target = str(effective).split(marker, 1)[1]
+    if Path(relative_target).is_absolute() or ".." in Path(relative_target).parts:
+        print("UNSAFE Proton target:", target)
+        missing += 1
+        continue
     new_target = proton / relative_target
 
     if not new_target.exists():
@@ -50,7 +54,7 @@ for link in prefix.rglob("*"):
         missing += 1
         continue
 
-    if target == new_target:
+    if effective == new_target:
         unchanged += 1
         continue
 

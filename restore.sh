@@ -2,7 +2,7 @@
 
 # dv0-sketchup-linux
 # Author: dv0
-# Version: v0.0.1
+# Version: v0.0.3
 # Isolated restore utility
 
 set -euo pipefail
@@ -18,11 +18,13 @@ DEST="${2:-$HOME/dv0-sketchup-restored}"
 DEST="$(realpath -m -- "$DEST")"
 
 APP_ID="${APP_ID:-3407819991}"
+[[ "$APP_ID" =~ ^[0-9]+$ ]] || { echo "Invalid APP_ID"; exit 1; }
+[[ $EUID -ne 0 ]] || { echo "Run as a regular user."; exit 1; }
 PROTON_VERSION="GE-Proton9-27"
 
 echo "======================================"
 echo " dv0-sketchup-linux Restore Utility"
-echo " Version: v0.0.1"
+echo " Version: v0.0.3"
 echo " Mode: Isolated Restore"
 echo "======================================"
 
@@ -49,12 +51,9 @@ if pgrep -fi 'SketchUp.exe|sketchup_webhelper|wineserver|wine64|steamwebhelper|/
 fi
 
 echo
-echo "Verifying backup checksum..."
-
-(
-    cd "$(dirname "$ARCHIVE")"
-    sha256sum -c "$(basename "$ARCHIVE").sha256"
-)
+echo "Verifying backup checksum and inspecting archive..."
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+python3 "$SCRIPT_DIR/scripts/archive.py" "$ARCHIVE" --destination-parent "$(dirname -- "$DEST")"
 
 echo
 echo "Restore destination:"
@@ -81,7 +80,7 @@ echo
 echo "Extracting backup..."
 
 tar -xzf "$ARCHIVE" \
-    --no-same-owner \
+    --no-same-owner --no-same-permissions \
     -C "$DEST"
 
 ORIGINAL_STEAM_ROOT="${STEAM_ROOT:-$HOME/.steam/debian-installation}"
@@ -104,6 +103,10 @@ do
     if [[ ! -f "$ITEM" ]]; then
         echo "ERROR: Missing restored component:"
         echo "$ITEM"
+        exit 1
+    fi
+    if [[ "$(realpath -e -- "$ITEM")" != "$DEST/"* ]]; then
+        echo "ERROR: Critical restored component points outside isolated destination: $ITEM"
         exit 1
     fi
 done
@@ -141,6 +144,7 @@ PROTON="$ROOT/.steam/debian-installation/compatibilitytools.d/GE-Proton9-27/prot
 SKETCHUP="$STEAM_COMPAT_DATA_PATH/pfx/drive_c/Program Files/SketchUp/SketchUp 2023"
 
 if [[ $# -gt 0 ]]; then
+    [[ $# -eq 1 ]] || { echo "Open one SKP at a time." >&2; exit 1; }
     FILE="$(realpath -e -- "$1")"
     WINFILE="Z:${FILE//\//\\}"
 
@@ -153,6 +157,7 @@ fi
 LAUNCHER
 
 chmod +x "$DEST/sketchup2023"
+printf 'dv0-sketchup-linux-v0.0.3\n' > "$DEST/.dv0-installation"
 
 echo
 echo "Restore extraction completed."

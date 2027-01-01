@@ -1,40 +1,43 @@
-# Proprietary binaries
+# Proprietary Windows binaries and models
 *.exe
 *.dll
 *.msi
 *.so
 *.ico
-
-# SketchUp project files
 *.skp
 *.skb
+*.rbz
 
-# Proton and Wine installations
+# Private installation folders and bundles
 pfx/
 compatdata/
 backup/
 backups/
+SketchUp-bundle*/
+SketchUp 2023/
+Assets/
+Plugins/
+RBZ/
+bundle.sha256.json
+.dv0-installation
 
-# Archives
+# Private archives/checksums
 *.zip
 *.tar
 *.tar.gz
 *.tar.zst
 *.7z
+*.sha256
 
-# Credentials and private data
+# Credentials and temporary data
 .env
 .env.*
 .ssh/
 *.key
 *.pem
 *.lic
-
-# Logs and temporary files
 *.log
 *.tmp
 __pycache__/
-
-# Local script backups
 *.bak
 *.partial
