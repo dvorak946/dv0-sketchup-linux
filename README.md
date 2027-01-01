@@ -1,88 +1,81 @@
 # dv0-sketchup-linux
 
-Experimental backup and restore utilities for SketchUp
-2023 running on Linux through GE-Proton.
+Experimental tools for running a personally licensed SketchUp 2023 installation on Linux Mint through GE-Proton.
 
-Author: dv0
-Version: v0.0.1
+**v0.0.2 — Automated Environment Installer (experimental)**
 
-## Features
+## What it does
 
-- Backup of an existing SketchUp installation.
-- SHA256 archive integrity verification.
-- Restore into a separate directory.
-- Automatic Proton symbolic link relocation.
-- Standalone SketchUp launcher generation.
+- Installs native Steam and Linux dependencies using APT.
+- Downloads the pinned GE-Proton9-27 release and checks its upstream SHA512.
+- Restores a private v0.0.1 backup, or imports your own SketchUp program files into a fresh prefix.
+- Installs Microsoft Visual C++ x64 for the fresh-prefix route.
+- Generates a standalone launcher and optionally a desktop menu entry.
 
-## Requirements
+No SketchUp binaries, proprietary Windows DLLs, license files or private backups are distributed.
 
-- Linux with Bash and Python 3.
-- Installed Steam client and required runtime libraries.
-- Existing working SketchUp 2023 installation.
-- GE-Proton9-27.
-- Sufficient free disk space.
+## Quick start
 
-## Usage
+On Linux Mint 22.x x86-64, install the appropriate GPU driver via Driver Manager, then:
 
-Close SketchUp, Wine, and Steam before proceeding.
+```bash
+sudo apt install git
+git clone https://github.com/dvorak946/dv0-sketchup-linux.git
+cd dv0-sketchup-linux
+bash install.sh --prepare
+```
 
-### Backup
+If prompted, open Steam once, let it finish setup, close it, and rerun the command. No custom GPU driver is installed by the script. The installer expects native Steam, not Flatpak.
 
-    ./backup.sh
+### Option A: restore a private backup (recommended)
 
-Default backup directory:
+```bash
+bash install.sh --restore /path/to/backup.tar.gz
+~/dv0-sketchup-restored/sketchup2023
+```
 
-    ~/dv0-backups/
+Keep the corresponding .sha256 file next to the archive. This route uses the Proton runtime included in the archive; `--prepare` is optional.
 
-### Restore
+### Option B: copy your existing SketchUp installation (experimental)
 
-    ./restore.sh /path/to/backup.tar.gz
+Before reinstalling Linux, on the old working system:
 
-Default restore directory:
+```bash
+bash export-bundle.sh "/path/to/external-drive/SketchUp-bundle"
+```
 
-    ~/dv0-sketchup-restored/
+This defaults to the original project's Steam prefix. An optional second argument supplies another prefix path. The private bundle contains the program folder (including the known working native UCRT) and default Materials, Components and Styles. It is not a full Wine prefix or a license backup.
 
-The destination must not already exist.
+After reinstalling Linux:
 
-### Launch
+```bash
+bash install.sh --import "/path/to/external-drive/SketchUp-bundle"
+~/dv0-sketchup-installed/sketchup2023
+```
 
-    ~/dv0-sketchup-restored/sketchup2023
+The Visual C++ installer requires interaction. You can also supply a trusted local redistributable via `--vcredist FILE`. Existing installations are not overwritten.
 
-## Tested Environment
+### Desktop menu shortcut
 
-- Linux Mint 22.2 Cinnamon (X11)
-- Intel Core i7-4510U
-- NVIDIA GeForce 840M
-- NVIDIA driver 535.274.02
-- SketchUp 2023
-- GE-Proton9-27
+After testing the launcher, run one of:
 
-## Test Results
+```bash
+bash desktop.sh "$HOME/dv0-sketchup-installed/sketchup2023"
+# OR
+bash desktop.sh "$HOME/dv0-sketchup-restored/sketchup2023"
+```
 
-- Backup and checksum verification: PASS
-- Automatic restore: PASS
-- Symbolic link relocation: PASS
-- Functional testing: 10/10 PASS
+This intentionally does not replace existing launcher entries, MIME associations or thumbnails.
 
-Tested on the same computer as the original installation.
+See [REINSTALL.md](REINSTALL.md) for the short reinstall checklist and manual bundle layout.
 
-## Known Limitations
+## Verification and limits
 
-- Requires an existing Steam client.
-- 125 unresolved legacy Proton11 symbolic links.
-- Restored desktop integration is not automated.
-- Cross-device and clean OS restore remain untested.
-- Clean installation is not yet supported.
+- v0.0.1: real backup/restore and 10/10 functional tests passed on Linux Mint 22.2 Cinnamon X11, Intel i7-4510U, NVIDIA GeForce 840M, driver 535.274.02.
+- Fresh GE-Proton9-27 prefix and Visual C++ installation were separately tested on that computer.
+- v0.0.2: Bash syntax checks and offline mock export/import/restore/relocation/launcher tests passed (`bash tests/smoke.sh`).
+- Real v0.0.2 APT/download/import flow, clean-OS restore, other computers and licensing/sign-in have **not** been validated. Older Proton may need adjustment for other GPUs.
+- The v0.0.1 archive retains 125 known broken legacy Proton11 links. Its original backup script is only intended for the original installation layout.
+- A valid SketchUp license is required; activation may be necessary.
 
-## Privacy and Licensing
-
-This repository contains utility scripts only.
-SketchUp and Proton binaries are not distributed here.
-
-Keep backup archives private. They may contain
-proprietary files, account data, and personal settings.
-
-A valid SketchUp license is required.
-
-This is an unofficial experimental project and is
-not affiliated with Trimble or Valve.
+This is an unofficial project by dv0, not affiliated with Trimble or Valve. Keep proprietary application folders and backups private.

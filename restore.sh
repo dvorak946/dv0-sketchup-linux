@@ -84,6 +84,7 @@ tar -xzf "$ARCHIVE" \
     --no-same-owner \
     -C "$DEST"
 
+ORIGINAL_STEAM_ROOT="${STEAM_ROOT:-$HOME/.steam/debian-installation}"
 STEAM_ROOT="$DEST/.steam/debian-installation"
 COMPAT="$STEAM_ROOT/steamapps/compatdata/$APP_ID"
 PREFIX="$COMPAT/pfx"
@@ -119,6 +120,8 @@ python3 "$SCRIPT_DIR/scripts/relocate-prefix.py" \
 echo
 echo "Creating isolated launcher..."
 
+printf '%s\n' "$ORIGINAL_STEAM_ROOT" > "$DEST/steam-root.txt"
+printf '%s\n' "$APP_ID" > "$DEST/app-id.txt"
 cat > "$DEST/sketchup2023" <<'LAUNCHER'
 #!/usr/bin/env bash
 
@@ -126,8 +129,10 @@ set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 
-export STEAM_COMPAT_CLIENT_INSTALL_PATH="${STEAM_ROOT:-$HOME/.steam/debian-installation}"
-export STEAM_COMPAT_DATA_PATH="$ROOT/.steam/debian-installation/steamapps/compatdata/${APP_ID:-3407819991}"
+IFS= read -r DEFAULT_STEAM_ROOT < "$ROOT/steam-root.txt"
+IFS= read -r DEFAULT_APP_ID < "$ROOT/app-id.txt"
+export STEAM_COMPAT_CLIENT_INSTALL_PATH="${STEAM_ROOT:-$DEFAULT_STEAM_ROOT}"
+export STEAM_COMPAT_DATA_PATH="$ROOT/.steam/debian-installation/steamapps/compatdata/${APP_ID:-$DEFAULT_APP_ID}"
 export PROTON_USE_WINED3D=1
 export WINEDLLOVERRIDES="mfh264enc=;ucrtbase=n,b"
 
@@ -135,14 +140,14 @@ PROTON="$ROOT/.steam/debian-installation/compatibilitytools.d/GE-Proton9-27/prot
 
 SKETCHUP="$STEAM_COMPAT_DATA_PATH/pfx/drive_c/Program Files/SketchUp/SketchUp 2023"
 
-cd "$SKETCHUP"
-
 if [[ $# -gt 0 ]]; then
-    FILE="$(realpath -- "$1")"
+    FILE="$(realpath -e -- "$1")"
     WINFILE="Z:${FILE//\//\\}"
 
+    cd "$SKETCHUP"
     exec "$PROTON" run "$SKETCHUP/SketchUp.exe" "$WINFILE"
 else
+    cd "$SKETCHUP"
     exec "$PROTON" run "$SKETCHUP/SketchUp.exe"
 fi
 LAUNCHER
